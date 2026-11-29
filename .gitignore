@@ -5,4 +5,5 @@ __pycache__/
 chroma_db/
 results/*.json
 results/*.log
+brag-output/
 *.egg-info/
