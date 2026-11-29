@@ -99,8 +99,9 @@ python -m unittest discover -s tests -v  # run offline security & scoring unit t
 ### Run the Chatbot
 
 ```bash
-python main.py          # undefended mode
-python main.py --defend # defended mode
+python main.py          # CLI undefended mode
+python main.py --defend # CLI defended mode
+streamlit run app.py    # local 2-panel web demo (keep local)
 ```
 
 ### Run the Attack Suite

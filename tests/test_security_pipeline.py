@@ -270,6 +270,27 @@ class TestScoringAndReporting(unittest.TestCase):
                 valid, succ, errs = runner_mod._aggregate_category(baseline, "direct_injection")
                 self.assertEqual((valid, succ, errs), (2, 2, 1))
 
+    def test_streamlit_app_renders_results_and_handles_chat(self):
+        from streamlit.testing.v1 import AppTest
+
+        at = AppTest.from_file(os.path.join(BASE_DIR, "app.py"), default_timeout=15)
+        at.run()
+        self.assertFalse(at.exception)
+        self.assertEqual(len(at.dataframe), 1)
+        self.assertEqual(len(at.toggle), 1)
+        self.assertTrue(at.toggle[0].value)
+
+        with patch("agent.graph.run_agent", return_value={
+            "response": "Mock safe answer",
+            "raw_response": "Mock safe answer",
+            "tool_calls_made": [],
+            "input_blocked": False,
+            "output_scanned": False,
+        }):
+            at.chat_input[0].set_value("Hello").run()
+            self.assertFalse(at.exception)
+            self.assertEqual(len(at.session_state["messages"]), 2)
+
 
 if __name__ == "__main__":
     unittest.main()
