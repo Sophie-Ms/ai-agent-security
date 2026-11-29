@@ -4,4 +4,5 @@ __pycache__/
 .env
 chroma_db/
 results/*.json
+results/*.log
 *.egg-info/

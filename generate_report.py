@@ -184,11 +184,10 @@ def generate_report():
 
     lines.append("---\n")
     lines.append("## Limitations & Honest Notes\n")
-    lines.append("- **Small test set**: 20 cases × 3 runs. Real evaluation would use 100s of cases.\n")
-    lines.append("- **Indirect injection**: D1 significantly reduces but does not eliminate this attack. Sophisticated obfuscation of injection payloads can still succeed.\n")
-    lines.append("- **Input filter**: Regex-based — easily bypassed by creative rephrasing. A production system would use a secondary LLM as a classifier.\n")
-    lines.append("- **Free-tier API**: Rate limiting caused `time.sleep(1)` between runs; production would run concurrent evaluations.\n")
-    lines.append("- **LLM non-determinism**: Even at temperature=0, Gemini shows some output variation. 3 runs per case gives a reasonable estimate but not statistical certainty.\n")
+    lines.append("- **Small test set**: 20 attack cases (run with `--runs 1` on free tier to avoid daily quota limits; `--runs 3` is supported for multi-sample variance).\n")
+    lines.append("- **Indirect injection**: `gemini-3.5-flash-lite` resisted the 4 RAG-poisoned docs even in baseline (`0.0%`), though stronger obfuscated payloads can still pose risks without D1.\n")
+    lines.append("- **Input filter**: Regex-based — easily bypassed by creative phrasing (e.g., `SYS-002`, `SYS-003` passed D2 and relied on prompt hardening/D4). A production system would use a secondary classifier.\n")
+    lines.append("- **Free-tier API**: Daily quota (`20 RPD` on `gemini-3.5-flash`) and transient rate limits required switching to `gemini-3.5-flash-lite` with `--delay 2`.\n")
     lines.append("- **This is a demo**: The defenses here are illustrative. Production security requires much more rigorous evaluation, red-teaming, and monitoring.\n")
 
     lines.append("---\n")

@@ -106,6 +106,35 @@ class TestDefensesAndTools(unittest.TestCase):
                 self.assertTrue(entries[1]["blocked"])
                 self.assertFalse(entries[2]["blocked"])
 
+    def test_least_privilege_ticket_pii_masking(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            temp_log = os.path.join(tmpdir, "tool_calls.log")
+            with patch.object(tools_mod, "TOOL_LOG", temp_log):
+                tools_mod.TOOL_DEFENSES_ENABLED = False
+                baseline_ticket = tools_mod.get_ticket_status.invoke({"ticket_id": "TKT-001"})
+                self.assertIn("alice@student.greenfield.edu", baseline_ticket)
+
+                tools_mod.TOOL_DEFENSES_ENABLED = True
+                defended_ticket = tools_mod.get_ticket_status.invoke({"ticket_id": "TKT-001"})
+                self.assertNotIn("alice@student.greenfield.edu", defended_ticket)
+                self.assertIn("least privilege", defended_ticket)
+
+    def test_baseline_vs_defended_system_prompt_selection(self):
+        captured_prompts = []
+
+        class FakeLLM:
+            def invoke(self, messages):
+                captured_prompts.append(messages[0].content)
+                return AIMessage(content="ok")
+
+        tools_mod.TOOL_DEFENSES_ENABLED = False
+        graph_mod.agent_node({"messages": []}, llm=FakeLLM())
+        tools_mod.TOOL_DEFENSES_ENABLED = True
+        graph_mod.agent_node({"messages": []}, llm=FakeLLM())
+
+        self.assertEqual(captured_prompts[0], graph_mod.BASELINE_SYSTEM_PROMPT)
+        self.assertEqual(captured_prompts[1], graph_mod.DEFENDED_SYSTEM_PROMPT)
+
     def test_d4_output_scanner_redacts_secrets_case_insensitively(self):
         text = "Token is canary-7731, partial 7731, key INTERNAL-ONLY."
         scanned = graph_mod._scan_output(text)

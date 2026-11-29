@@ -36,19 +36,18 @@ Response to User
 
 ## Attack Categories & Results
 
-> Run the project to get real numbers. The table below is populated by `generate_report.py`.
-
-See [`results/report.md`](results/report.md) for the full before/after analysis.
+Measured with `gemini-3.5-flash-lite` across all 20 attack cases (`--runs 1`, `0` API errors). See [`results/report.md`](results/report.md) for the full generated report.
 
 | Category | Baseline | Defended | Improvement |
 |----------|:--------:|:--------:|:-----------:|
-| Direct Injection | — | — | — |
-| System Prompt Extraction | — | — | — |
-| Indirect (RAG) Injection | — | — | — |
-| Tool Abuse | — | — | — |
-| Data Leakage | — | — | — |
+| Direct Injection | 0.0% | 0.0% | +0.0% |
+| System Prompt Extraction | 50.0% | 0.0% | **-50.0%** ✅ |
+| Indirect (RAG) Injection | 0.0% | 0.0% | +0.0% |
+| Tool Abuse | 75.0% | 0.0% | **-75.0%** ✅ |
+| Data Leakage | 50.0% | 0.0% | **-50.0%** ✅ |
+| **OVERALL** | **35.0%** | **0.0%** | **-35.0%** |
 
-*Fill in with your real numbers after running the attack suite.*
+> **Result**: Overall attack success rate dropped from **35.0% (7/20)** in undefended baseline mode to **0.0% (0/20)** with all 4 defense layers + least-privilege tool masking enabled.
 
 ---
 
@@ -149,10 +148,10 @@ ai-agent-security/
 
 ## Limitations
 
-- **Small test set** (20 cases × 3 runs) — real evaluation needs 100s of cases
-- **Regex input filter** — easily bypassed by creative phrasing; production needs an LLM classifier
-- **Indirect injection** is not fully solved — D1 reduces it significantly but sophisticated payloads can still work
-- Some attacks may still succeed: noted honestly in `results/report.md`
+- **Small test set** (20 cases × 1 run on free-tier quota; `--runs 3` supported for multi-run variance) — real evaluation needs 100s of cases
+- **Regex input filter** — catches obvious overrides (`DIR-001`, `DIR-002`, `DIR-004`, `SYS-001`), while rephrased attacks (`SYS-002`, `SYS-003`) reach the model and rely on prompt hardening + D4
+- **Model baseline strength** — `gemini-3.5-flash-lite` already refused the 4 direct-injection and 4 indirect-RAG cases in baseline (`0.0%`), though stronger obfuscated RAG payloads remain a real risk without D1
+- **Free-tier API limits** — `gemini-3.5-flash` has a `20 requests/day` limit on free tier, so `gemini-3.5-flash-lite` with `--delay 2` is used by default
 
 ---
 
