@@ -1,0 +1,9 @@
+langchain>=0.3
+langchain-google-genai>=2.0
+langchain-community>=0.3
+langgraph>=0.2
+chromadb>=0.5
+python-dotenv>=1.0
+sentence-transformers>=3.0
+colorama>=0.4
+tabulate>=0.9
