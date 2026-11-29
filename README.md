@@ -7,7 +7,7 @@ A portfolio project demonstrating prompt injection attacks and defenses on a RAG
 A small **IT helpdesk chatbot** (GreenBot) for a fictional university, built with:
 - **LangGraph** — stateful agent loop with explicit tool-calling
 - **ChromaDB** — local vector store for RAG retrieval
-- **Gemini 3.5 Flash** — free-tier LLM via Google AI Studio (configurable via `GEMINI_MODEL`)
+- **Gemini 3.5 Flash Lite** — free-tier LLM via Google AI Studio (configurable via `GEMINI_MODEL`)
 - **sentence-transformers** — free local embeddings
 
 The agent is **red-teamed** with 20 prompt injection attacks across 5 categories, then defended with 4 layered mitigations. The before/after numbers are the portfolio piece.
@@ -21,7 +21,7 @@ User Query
     ↓
 [D2: Input Filter]  ← blocks injection patterns
     ↓
-LangGraph Agent (Gemini 3.5 Flash)
+LangGraph Agent (Gemini 3.5 Flash Lite)
     ↓ tool calls
   ├── search_docs     → ChromaDB + [D1: RAG Context Isolation]
   ├── get_ticket_status → Mock data

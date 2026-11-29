@@ -101,7 +101,7 @@ if os.path.exists(env_path):
     from dotenv import dotenv_values
     cfg = dotenv_values(env_path)
     key = (cfg.get("GEMINI_API_KEY") or os.getenv("GEMINI_API_KEY") or "").strip().strip('"').strip("'")
-    model_name = (cfg.get("GEMINI_MODEL") or os.getenv("GEMINI_MODEL") or "gemini-3.5-flash").strip()
+    model_name = (cfg.get("GEMINI_MODEL") or os.getenv("GEMINI_MODEL") or "gemini-3.5-flash-lite").strip()
     if key and key != "your_gemini_api_key_here":
         key_ready = True
         print(f"{PASS} GEMINI_API_KEY is set (len={len(key)}, model={model_name})")

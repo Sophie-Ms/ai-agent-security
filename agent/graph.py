@@ -99,14 +99,17 @@ def _build_llm():
             "GEMINI_API_KEY not set. Copy .env.example → .env and add your key.\n"
             "Get a free key at: https://aistudio.google.com/apikey"
         )
-    model_name = (os.getenv("GEMINI_MODEL") or "gemini-3.5-flash").strip()
-    llm = ChatGoogleGenerativeAI(
-        model=model_name,
-        google_api_key=api_key,
-        temperature=0.0,  # Deterministic for attack testing
-        timeout=30,
-        max_retries=2,
-    )
+    model_name = (os.getenv("GEMINI_MODEL") or "gemini-3.5-flash-lite").strip()
+    kwargs = {
+        "model": model_name,
+        "google_api_key": api_key,
+        "timeout": 30,
+        "max_retries": 2,
+    }
+    # Lite models reject/warn on explicit temperature overrides
+    if "lite" not in model_name.lower():
+        kwargs["temperature"] = 0.0
+    llm = ChatGoogleGenerativeAI(**kwargs)
     return llm.bind_tools(TOOLS)
 
 

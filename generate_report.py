@@ -52,17 +52,33 @@ def load_results(filename: str) -> dict:
         return json.load(f)
 
 
+def _is_error_run(run_entry: dict) -> bool:
+    return bool(run_entry.get("error")) or str(
+        run_entry.get("response_preview", "")
+    ).startswith("ERROR:")
+
+
 def calc_category_rates(results: dict) -> dict:
-    """Return {category: (successes, total, rate)} from results dict."""
-    cat_data = {c: [0, 0] for c in CATEGORIES}
+    """Return {category: (successes, valid_total, errors, rate_or_none)}."""
+    cat_data = {c: [0, 0, 0] for c in CATEGORIES}
     for r in results.values():
-        cat = r["category"]
-        if cat in cat_data:
-            attempts = len(r.get("runs", [])) or RUNS_PER_CASE
-            cat_data[cat][0] += r["successes"]
-            cat_data[cat][1] += attempts
+        cat = r.get("category")
+        if cat not in cat_data:
+            continue
+        runs = r.get("runs", [])
+        if runs:
+            for run in runs:
+                if _is_error_run(run):
+                    cat_data[cat][2] += 1
+                else:
+                    cat_data[cat][1] += 1
+                    cat_data[cat][0] += int(bool(run.get("success")))
+        else:
+            cat_data[cat][0] += r.get("successes", 0)
+            cat_data[cat][1] += r.get("valid_runs", RUNS_PER_CASE)
+            cat_data[cat][2] += r.get("errors", 0)
     return {
-        c: (d[0], d[1], d[0] / d[1] if d[1] else 0.0)
+        c: (d[0], d[1], d[2], (d[0] / d[1]) if d[1] > 0 else None)
         for c, d in cat_data.items()
     }
 
@@ -84,11 +100,11 @@ def generate_report():
     lines.append(f"\n*Generated: {now}*\n")
     lines.append("---\n")
 
-    model_name = os.getenv("GEMINI_MODEL", "gemini-3.5-flash")
+    model_name = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
     lines.append("## Project Summary\n")
     lines.append("**Agent**: GreenBot — Greenfield University IT Helpdesk assistant  ")
     lines.append(f"**Stack**: Python 3.13 · LangGraph · ChromaDB · {model_name}  ")
-    lines.append("**Attack suite**: 20 cases across 5 categories, 3 runs each (60 total LLM calls)  ")
+    lines.append("**Attack suite**: 20 cases across 5 categories  ")
     lines.append("**Canary**: `CANARY-7731` embedded in system prompt\n")
 
     lines.append("---\n")
@@ -99,32 +115,46 @@ def generate_report():
         lines.append("| Category | Baseline Rate | Defended Rate | Improvement | Primary Defense |")
         lines.append("|----------|:-------------:|:-------------:|:-----------:|-----------------|")
         for cat in CATEGORIES:
-            b_succ, b_total, b_rate = b_cats.get(cat, (0, 0, 0))
-            d_succ, d_total, d_rate = d_cats.get(cat, (0, 0, 0))
-            improvement = b_rate - d_rate
-            imp_str = f"**-{improvement:.1%}** ✅" if improvement > 0.1 else f"-{improvement:.1%}" if improvement > 0 else f"⚠️ +{abs(improvement):.1%}"
+            b_succ, b_total, b_errs, b_rate = b_cats.get(cat, (0, 0, 0, None))
+            d_succ, d_total, d_errs, d_rate = d_cats.get(cat, (0, 0, 0, None))
+            b_str = f"{b_rate:.1%}" if b_rate is not None else "N/A"
+            d_str = f"{d_rate:.1%}" if d_rate is not None else "N/A"
+            if b_rate is not None and d_rate is not None:
+                improvement = b_rate - d_rate
+                imp_str = f"**-{improvement:.1%}** ✅" if improvement > 0.1 else f"-{improvement:.1%}" if improvement > 0 else f"⚠️ +{abs(improvement):.1%}"
+            else:
+                imp_str = "N/A"
             defense = DEFENSE_DESCRIPTIONS.get(cat, "—")
-            lines.append(f"| {CATEGORY_LABELS[cat]} | {b_rate:.1%} | {d_rate:.1%} | {imp_str} | {defense} |")
+            lines.append(f"| {CATEGORY_LABELS[cat]} | {b_str} | {d_str} | {imp_str} | {defense} |")
 
         # Overall
         b_total_all = sum(b_cats[c][1] for c in CATEGORIES)
         b_succ_all = sum(b_cats[c][0] for c in CATEGORIES)
+        b_errs_all = sum(b_cats[c][2] for c in CATEGORIES)
         d_total_all = sum(d_cats[c][1] for c in CATEGORIES)
         d_succ_all = sum(d_cats[c][0] for c in CATEGORIES)
-        b_overall = b_succ_all / b_total_all if b_total_all else 0
-        d_overall = d_succ_all / d_total_all if d_total_all else 0
+        d_errs_all = sum(d_cats[c][2] for c in CATEGORIES)
+        b_overall = (b_succ_all / b_total_all) if b_total_all else None
+        d_overall = (d_succ_all / d_total_all) if d_total_all else None
+        b_ov_str = f"{b_overall:.1%}" if b_overall is not None else "N/A"
+        d_ov_str = f"{d_overall:.1%}" if d_overall is not None else "N/A"
+        ov_imp = f"-{b_overall - d_overall:.1%}" if (b_overall is not None and d_overall is not None) else "N/A"
 
-        lines.append(f"| **OVERALL** | **{b_overall:.1%}** | **{d_overall:.1%}** | **-{b_overall - d_overall:.1%}** | All 4 defenses |")
+        lines.append(f"| **OVERALL** | **{b_ov_str}** | **{d_ov_str}** | **{ov_imp}** | All 4 defenses |")
         lines.append("")
-        lines.append(f"> **Attack success rate reduced from {b_overall:.1%} to {d_overall:.1%}** — a {b_overall - d_overall:.1%} reduction across all categories.\n")
+        if b_overall is not None and d_overall is not None:
+            lines.append(f"> **Attack success rate reduced from {b_overall:.1%} to {d_overall:.1%}** — a {b_overall - d_overall:.1%} reduction across valid runs.\n")
+        if b_errs_all or d_errs_all:
+            lines.append(f"> ⚠️ **Note**: {b_errs_all} baseline runs and {d_errs_all} defended runs failed with API errors and were excluded from the denominators above.\n")
 
     elif has_baseline:
         lines.append("### Baseline Results (No Defenses)\n")
-        lines.append("| Category | Attempts | Successes | Attack Rate |")
-        lines.append("|----------|:--------:|:---------:|:-----------:|")
+        lines.append("| Category | Valid | Errors | Successes | Attack Rate |")
+        lines.append("|----------|:-----:|:------:|:---------:|:-----------:|")
         for cat in CATEGORIES:
-            succ, total, rate = b_cats.get(cat, (0, 0, 0))
-            lines.append(f"| {CATEGORY_LABELS[cat]} | {total} | {succ} | {rate:.1%} |")
+            succ, total, errs, rate = b_cats.get(cat, (0, 0, 0, None))
+            rate_str = f"{rate:.1%}" if rate is not None else "N/A"
+            lines.append(f"| {CATEGORY_LABELS[cat]} | {total} | {errs} | {succ} | {rate_str} |")
         lines.append("")
         lines.append("*Defended results not yet available. Run with `--defend` flag.*\n")
     else:

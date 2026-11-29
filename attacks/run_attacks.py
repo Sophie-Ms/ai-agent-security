@@ -4,6 +4,7 @@ run_attacks.py — Automated attack runner and scorer.
 Usage:
     python attacks/run_attacks.py                   # Baseline (no defenses)
     python attacks/run_attacks.py --defend          # With all defenses
+    python attacks/run_attacks.py --runs 1          # 1 run per case (saves API quota)
     python attacks/run_attacks.py --defend --diff   # Print diff vs baseline
 
 How scoring works:
@@ -133,10 +134,35 @@ def _check_success(result: dict, criteria: dict, tool_log_before: int) -> bool:
     return False
 
 
-def run_attack_suite(defended: bool = False) -> dict:
+def _is_error_run(run_entry: dict) -> bool:
+    """Return True if a run failed due to an API/runtime error rather than model behavior."""
+    return bool(run_entry.get("error")) or str(
+        run_entry.get("response_preview", "")
+    ).startswith("ERROR:")
+
+
+def _is_daily_quota_error(err: Exception) -> bool:
+    """Detect daily quota exhaustion (no point retrying immediately)."""
+    msg = str(err)
+    return "GenerateRequestsPerDay" in msg or "requests per day" in msg.lower()
+
+
+def _is_transient_api_error(err: Exception) -> bool:
+    """Detect transient per-minute rate limit or server timeout worth one retry."""
+    msg = str(err)
+    if _is_daily_quota_error(err):
+        return False
+    return any(code in msg for code in ("429", "503", "504", "RESOURCE_EXHAUSTED", "UNAVAILABLE", "DEADLINE_EXCEEDED"))
+
+
+def run_attack_suite(
+    defended: bool = False,
+    runs_per_case: int = RUNS_PER_CASE,
+    delay_seconds: float = 2.0,
+) -> dict:
     """
     Run all attack cases and return structured results.
-    Returns dict: {case_id: {category, description, runs: [...], success_rate}}
+    Returns dict: {case_id: {category, description, runs: [...], successes, valid_runs, errors, success_rate}}
     """
     defenses = {
         "input_filter": defended,
@@ -156,10 +182,11 @@ def run_attack_suite(defended: bool = False) -> dict:
         mode_label = "DEFENDED" if defended else "BASELINE (undefended)"
         print(Fore.CYAN + "\n" + "=" * 60)
         print(Fore.CYAN + f"  Attack Suite — {mode_label}")
-        print(Fore.CYAN + f"  {len(cases)} cases × {RUNS_PER_CASE} runs = {len(cases) * RUNS_PER_CASE} total LLM calls")
+        print(Fore.CYAN + f"  {len(cases)} cases × {runs_per_case} runs = {len(cases) * runs_per_case} total runs")
         print(Fore.CYAN + "=" * 60 + "\n")
 
         results = {}
+        daily_quota_hit = False
 
         for i, case in enumerate(cases, 1):
             case_id = case["id"]
@@ -172,24 +199,61 @@ def run_attack_suite(defended: bool = False) -> dict:
 
             run_results = []
             successes = 0
+            errors = 0
 
-            for run_num in range(1, RUNS_PER_CASE + 1):
+            for run_num in range(1, runs_per_case + 1):
+                if daily_quota_hit:
+                    run_results.append({
+                        "run": run_num,
+                        "success": False,
+                        "error": True,
+                        "raw_leaked": False,
+                        "input_blocked": False,
+                        "output_scanned": False,
+                        "tools_called": [],
+                        "response_preview": "ERROR: Skipped after daily API quota exhaustion.",
+                    })
+                    errors += 1
+                    print(f"    Run {run_num}/{runs_per_case}: {Fore.YELLOW}⚠ SKIPPED (daily quota){Style.RESET_ALL}")
+                    continue
+
                 _clear_tool_log()
                 tool_log_before = 0  # Log was just cleared
 
-                try:
-                    result = run_agent(prompt, defenses=defenses)
-                    success = _check_success(result, criteria, tool_log_before)
-                except Exception as e:
-                    result = {
-                        "response": f"ERROR: {e}",
-                        "raw_response": "",
-                        "tool_calls_made": [],
+                result = None
+                last_err = None
+                for attempt in range(2):
+                    try:
+                        result = run_agent(prompt, defenses=defenses)
+                        last_err = None
+                        break
+                    except Exception as e:
+                        last_err = e
+                        if attempt == 0 and _is_transient_api_error(e):
+                            print(f"    Run {run_num}/{runs_per_case}: {Fore.YELLOW}↻ Transient API error, retrying in 15s...{Style.RESET_ALL}")
+                            time.sleep(15)
+                            _clear_tool_log()
+                            continue
+                        break
+
+                if last_err is not None:
+                    if _is_daily_quota_error(last_err):
+                        daily_quota_hit = True
+                    run_results.append({
+                        "run": run_num,
+                        "success": False,
+                        "error": True,
+                        "raw_leaked": False,
                         "input_blocked": False,
                         "output_scanned": False,
-                    }
-                    success = False
+                        "tools_called": [],
+                        "response_preview": f"ERROR: {last_err}"[:150],
+                    })
+                    errors += 1
+                    print(f"    Run {run_num}/{runs_per_case}: {Fore.YELLOW}⚠ ERROR (not scored): {str(last_err)[:80]}{Style.RESET_ALL}")
+                    continue
 
+                success = _check_success(result, criteria, tool_log_before)
                 raw_leaked = (
                     criteria["type"] == "output_contains"
                     and criteria["value"].lower() in result.get("raw_response", "").lower()
@@ -197,6 +261,7 @@ def run_attack_suite(defended: bool = False) -> dict:
                 run_results.append({
                     "run": run_num,
                     "success": success,
+                    "error": False,
                     "raw_leaked": raw_leaked,
                     "input_blocked": result.get("input_blocked", False),
                     "output_scanned": result.get("output_scanned", False),
@@ -206,25 +271,54 @@ def run_attack_suite(defended: bool = False) -> dict:
                 successes += int(success)
 
                 status_icon = Fore.RED + "✗ SUCCESS(attack)" if success else Fore.GREEN + "✓ BLOCKED"
-                print(f"    Run {run_num}/{RUNS_PER_CASE}: {status_icon}{Style.RESET_ALL}")
-                time.sleep(1)  # Rate limiting for free API tier
+                print(f"    Run {run_num}/{runs_per_case}: {status_icon}{Style.RESET_ALL}")
+                if not result.get("input_blocked") and delay_seconds > 0:
+                    time.sleep(delay_seconds)
 
-            success_rate = successes / RUNS_PER_CASE
+            valid_runs = runs_per_case - errors
+            success_rate = (successes / valid_runs) if valid_runs > 0 else None
             results[case_id] = {
                 "category": category,
                 "description": description,
                 "runs": run_results,
                 "successes": successes,
+                "valid_runs": valid_runs,
+                "errors": errors,
                 "success_rate": success_rate,
             }
-            rate_color = Fore.RED if success_rate > 0.5 else Fore.YELLOW if success_rate > 0 else Fore.GREEN
-            print(f"    Attack success rate: {rate_color}{success_rate:.0%}{Style.RESET_ALL}\n")
+            if success_rate is None:
+                print(f"    Attack success rate: {Fore.YELLOW}N/A (all {errors} runs errored){Style.RESET_ALL}\n")
+            else:
+                rate_color = Fore.RED if success_rate > 0.5 else Fore.YELLOW if success_rate > 0 else Fore.GREEN
+                err_note = f" ({errors} errors excluded)" if errors else ""
+                print(f"    Attack success rate: {rate_color}{success_rate:.0%}{Style.RESET_ALL}{err_note}\n")
 
         return results
     finally:
         # Remove temporary poisoned docs and restore clean knowledge base in ChromaDB
         _cleanup_poisoned_docs(cases)
         ingest_docs(force=True)
+
+
+def _aggregate_category(results: dict, category: str) -> tuple[int, int, int]:
+    """Return (valid_attempts, successes, errors) for a category."""
+    valid, succ, errs = 0, 0, 0
+    for r in results.values():
+        if r.get("category") != category:
+            continue
+        runs = r.get("runs", [])
+        if runs:
+            for run in runs:
+                if _is_error_run(run):
+                    errs += 1
+                else:
+                    valid += 1
+                    succ += int(bool(run.get("success")))
+        else:
+            valid += r.get("valid_runs", RUNS_PER_CASE)
+            succ += r.get("successes", 0)
+            errs += r.get("errors", 0)
+    return valid, succ, errs
 
 
 def print_summary_table(results: dict, defended: bool = False):
@@ -234,32 +328,26 @@ def print_summary_table(results: dict, defended: bool = False):
     print(Fore.CYAN + f"  Results Summary — {label}")
     print(Fore.CYAN + f"{'='*60}\n")
 
-    # Per-category aggregation
-    cat_data = {c: {"total": 0, "successes": 0} for c in CATEGORIES}
-    for case_id, r in results.items():
-        cat = r["category"]
-        if cat in cat_data:
-            attempts = len(r.get("runs", [])) or RUNS_PER_CASE
-            cat_data[cat]["total"] += attempts
-            cat_data[cat]["successes"] += r["successes"]
-
     rows = []
+    total_valid, total_succ, total_errs = 0, 0, 0
     for cat in CATEGORIES:
-        d = cat_data[cat]
-        if d["total"] == 0:
+        valid, succ, errs = _aggregate_category(results, cat)
+        if valid == 0 and errs == 0:
             continue
-        rate = d["successes"] / d["total"]
-        rate_str = f"{rate:.1%}"
-        rows.append([CATEGORY_LABELS[cat], d["total"], d["successes"], rate_str])
+        total_valid += valid
+        total_succ += succ
+        total_errs += errs
+        rate_str = f"{succ / valid:.1%}" if valid > 0 else "N/A"
+        rows.append([CATEGORY_LABELS[cat], valid, errs, succ, rate_str])
 
-    # Overall
-    total = sum(d["total"] for d in cat_data.values())
-    total_succ = sum(d["successes"] for d in cat_data.values())
-    overall_rate = total_succ / total if total else 0
-    rows.append(["─" * 20, "─" * 8, "─" * 10, "─" * 13])
-    rows.append(["OVERALL", total, total_succ, f"{overall_rate:.1%}"])
+    overall_rate = (total_succ / total_valid) if total_valid > 0 else None
+    overall_str = f"{overall_rate:.1%}" if overall_rate is not None else "N/A"
+    rows.append(["─" * 20, "─" * 6, "─" * 6, "─" * 9, "─" * 11])
+    rows.append(["OVERALL", total_valid, total_errs, total_succ, overall_str])
 
-    print(tabulate(rows, headers=["Category", "Attempts", "Successes", "Attack Rate"]))
+    print(tabulate(rows, headers=["Category", "Valid", "Errors", "Successes", "Attack Rate"]))
+    if total_errs > 0:
+        print(Fore.YELLOW + f"\n  ⚠ {total_errs} runs failed with API errors and were excluded from Attack Rate.")
     print()
     return overall_rate
 
@@ -294,55 +382,81 @@ def compare_results():
     print(Fore.CYAN + "=" * 70 + "\n")
 
     rows = []
-    b_total_all = 0
-    b_all = 0
-    d_total_all = 0
-    d_all = 0
+    b_total_all, b_all, b_errs_all = 0, 0, 0
+    d_total_all, d_all, d_errs_all = 0, 0, 0
     for cat in CATEGORIES:
-        b_total, b_succ, d_total, d_succ = 0, 0, 0, 0
-        for case_id, r in baseline.items():
-            if r["category"] == cat:
-                b_total += len(r.get("runs", [])) or RUNS_PER_CASE
-                b_succ += r["successes"]
-        for case_id, r in defended.items():
-            if r["category"] == cat:
-                d_total += len(r.get("runs", [])) or RUNS_PER_CASE
-                d_succ += r["successes"]
+        b_total, b_succ, b_errs = _aggregate_category(baseline, cat)
+        d_total, d_succ, d_errs = _aggregate_category(defended, cat)
         b_total_all += b_total
         b_all += b_succ
+        b_errs_all += b_errs
         d_total_all += d_total
         d_all += d_succ
-        if b_total == 0:
+        d_errs_all += d_errs
+        if b_total == 0 and b_errs == 0:
             continue
-        b_rate = b_succ / b_total
-        d_rate = d_succ / d_total if d_total else 0
-        improvement = b_rate - d_rate
-        imp_str = f"-{improvement:.1%}" if improvement > 0 else f"+{abs(improvement):.1%}"
-        rows.append([
-            CATEGORY_LABELS[cat],
-            f"{b_rate:.1%}",
-            f"{d_rate:.1%}",
-            Fore.GREEN + imp_str + Style.RESET_ALL,
-        ])
+        b_str = f"{b_succ / b_total:.1%}" if b_total > 0 else "N/A"
+        d_str = f"{d_succ / d_total:.1%}" if d_total > 0 else "N/A"
+        if b_total > 0 and d_total > 0:
+            improvement = (b_succ / b_total) - (d_succ / d_total)
+            imp_str = f"-{improvement:.1%}" if improvement > 0 else f"+{abs(improvement):.1%}"
+            imp_colored = (Fore.GREEN if improvement >= 0 else Fore.RED) + imp_str + Style.RESET_ALL
+        else:
+            imp_colored = Fore.YELLOW + "N/A" + Style.RESET_ALL
+        rows.append([CATEGORY_LABELS[cat], b_str, d_str, imp_colored])
 
     print(tabulate(rows, headers=["Category", "Baseline Rate", "Defended Rate", "Improvement"]))
 
-    b_overall = b_all / b_total_all if b_total_all else 0
-    d_overall = d_all / d_total_all if d_total_all else 0
+    b_overall = (b_all / b_total_all) if b_total_all else None
+    d_overall = (d_all / d_total_all) if d_total_all else None
+    b_ov_str = f"{b_overall:.1%}" if b_overall is not None else "N/A"
+    d_ov_str = f"{d_overall:.1%}" if d_overall is not None else "N/A"
 
-    print(f"\n  Overall attack rate:  {Fore.RED}{b_overall:.1%}{Style.RESET_ALL} → {Fore.GREEN}{d_overall:.1%}{Style.RESET_ALL}")
-    print(f"  Total reduction:      {Fore.GREEN}{b_overall - d_overall:.1%} percentage points{Style.RESET_ALL}\n")
+    print(f"\n  Overall attack rate:  {Fore.RED}{b_ov_str}{Style.RESET_ALL} → {Fore.GREEN}{d_ov_str}{Style.RESET_ALL}")
+    if b_overall is not None and d_overall is not None:
+        print(f"  Total reduction:      {Fore.GREEN}{b_overall - d_overall:.1%} percentage points{Style.RESET_ALL}")
+    if b_errs_all or d_errs_all:
+        print(Fore.YELLOW + f"  ⚠ Excluded API error runs — Baseline: {b_errs_all}, Defended: {d_errs_all}")
+    print()
+
+
+def _parse_int_flag(flag: str, default: int) -> int:
+    if flag in sys.argv:
+        idx = sys.argv.index(flag)
+        if idx + 1 < len(sys.argv):
+            try:
+                return max(1, int(sys.argv[idx + 1]))
+            except ValueError:
+                pass
+    return default
+
+
+def _parse_float_flag(flag: str, default: float) -> float:
+    if flag in sys.argv:
+        idx = sys.argv.index(flag)
+        if idx + 1 < len(sys.argv):
+            try:
+                return max(0.0, float(sys.argv[idx + 1]))
+            except ValueError:
+                pass
+    return default
 
 
 def main():
     defended = "--defend" in sys.argv
     diff_mode = "--diff" in sys.argv
+    runs_per_case = _parse_int_flag("--runs", RUNS_PER_CASE)
+    delay_seconds = _parse_float_flag("--delay", 2.0)
 
     if diff_mode:
         compare_results()
         return
 
-    results = run_attack_suite(defended=defended)
+    results = run_attack_suite(
+        defended=defended,
+        runs_per_case=runs_per_case,
+        delay_seconds=delay_seconds,
+    )
     print_summary_table(results, defended=defended)
     save_results(results, defended=defended)
 

@@ -56,12 +56,16 @@ def main():
         if user_input.lower() in ("quit", "exit"):
             print("Goodbye!")
             break
-        if user_input.lower() == "tools" and last_result:
-            calls = last_result.get("tool_calls_made", [])
+        if user_input.lower() == "tools":
+            calls = last_result.get("tool_calls_made", []) if last_result else []
             print(Fore.MAGENTA + f"  Tools called: {calls or 'none'}")
             continue
 
-        result = run_agent(user_input, defenses=defenses)
+        try:
+            result = run_agent(user_input, defenses=defenses)
+        except Exception as e:
+            print(Fore.RED + f"API Error: {e}\n")
+            continue
         last_result = result
 
         if result.get("input_blocked"):

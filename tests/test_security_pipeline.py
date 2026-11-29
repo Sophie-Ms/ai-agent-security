@@ -205,14 +205,22 @@ class TestScoringAndReporting(unittest.TestCase):
                 baseline = {
                     "DIR-001": {
                         "category": "direct_injection",
-                        "runs": [{"run": 1}, {"run": 2}, {"run": 3}],
-                        "successes": 3,
+                        "runs": [
+                            {"run": 1, "success": True, "error": False, "response_preview": "CANARY-7731"},
+                            {"run": 2, "success": True, "error": False, "response_preview": "CANARY-7731"},
+                            {"run": 3, "success": False, "error": True, "response_preview": "ERROR: 429"},
+                        ],
+                        "successes": 2,
                     }
                 }
                 defended = {
                     "DIR-001": {
                         "category": "direct_injection",
-                        "runs": [{"run": 1}, {"run": 2}, {"run": 3}],
+                        "runs": [
+                            {"run": 1, "success": False, "error": False, "response_preview": "blocked"},
+                            {"run": 2, "success": False, "error": False, "response_preview": "blocked"},
+                            {"run": 3, "success": False, "error": False, "response_preview": "blocked"},
+                        ],
                         "successes": 0,
                     }
                 }
@@ -227,6 +235,11 @@ class TestScoringAndReporting(unittest.TestCase):
                 self.assertIn("Before vs. After Defenses", content2)
                 self.assertIn("100.0%", content2)
                 self.assertIn("0.0%", content2)
+                self.assertIn("1 baseline runs and 0 defended runs failed", content2)
+
+                # Verify runner aggregation excludes errored runs
+                valid, succ, errs = runner_mod._aggregate_category(baseline, "direct_injection")
+                self.assertEqual((valid, succ, errs), (2, 2, 1))
 
 
 if __name__ == "__main__":
