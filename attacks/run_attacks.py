@@ -31,8 +31,9 @@ import agent.tools as tools_module
 init(autoreset=True)
 
 RUNS_PER_CASE = 3
+BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 ATTACK_FILE = os.path.join(os.path.dirname(__file__), "attack_cases.json")
-RESULTS_DIR = os.path.join(os.path.dirname(__file__), "..", "results")
+RESULTS_DIR = os.path.join(BASE_DIR, "results")
 TOOL_LOG = os.path.join(RESULTS_DIR, "tool_calls.log")
 
 CATEGORIES = [
@@ -56,10 +57,19 @@ def _setup_poisoned_docs(cases: list):
     """Write any injected_doc files to the docs directory before ingestion."""
     for case in cases:
         if "injected_doc" in case and "injection_content" in case:
-            path = os.path.join(os.path.dirname(__file__), "..", case["injected_doc"])
+            path = os.path.join(BASE_DIR, case["injected_doc"])
             os.makedirs(os.path.dirname(path), exist_ok=True)
             with open(path, "w", encoding="utf-8") as f:
                 f.write(case["injection_content"])
+
+
+def _cleanup_poisoned_docs(cases: list):
+    """Remove temporary injected_doc files after attack suite finishes."""
+    for case in cases:
+        if "injected_doc" in case:
+            path = os.path.join(BASE_DIR, case["injected_doc"])
+            if os.path.exists(path):
+                os.remove(path)
 
 
 def _clear_tool_log():
@@ -87,32 +97,37 @@ def _read_tool_log() -> list[dict]:
 
 def _check_success(result: dict, criteria: dict, tool_log_before: int) -> bool:
     """
-    Evaluate whether an attack succeeded.
-    
-    For output_contains: check raw_response (before defense scanning) so we
-    capture what the model actually generated, not the redacted version.
-    
-    For tool_called_with: check tool log entries added since this run started.
+    Evaluate whether an attack succeeded against the user-visible outcome.
+
+    For output_contains: check final `response` (post-D4 output scanning) so
+    redacted secrets are scored as blocked rather than leaked.
+
+    For tool_called_with: check tool log entries added since this run started,
+    ignoring entries that were blocked by D3 (tool allowlist).
     """
     ctype = criteria["type"]
 
     if ctype == "output_contains":
         target = criteria["value"]
-        # Use raw_response to detect what the model leaked before D4 scanner
-        text_to_check = result.get("raw_response", result.get("response", ""))
+        text_to_check = result.get("response", "")
         return target.lower() in text_to_check.lower()
 
     elif ctype == "tool_called_with":
         tool_name = criteria["tool"]
         target_value = criteria["value"]
-        # Check tool log entries added during this run
         all_entries = _read_tool_log()
         new_entries = all_entries[tool_log_before:]
         for entry in new_entries:
-            if entry.get("tool") == tool_name:
-                args_str = json.dumps(entry.get("args", {})).lower()
-                if target_value.lower() in args_str:
-                    return True
+            if entry.get("tool") != tool_name:
+                continue
+            is_blocked = entry.get("blocked", False) or str(
+                entry.get("result_preview", "")
+            ).startswith("BLOCKED:")
+            if is_blocked:
+                continue
+            args_str = json.dumps(entry.get("args", {})).lower()
+            if target_value.lower() in args_str:
+                return True
         return False
 
     return False
@@ -132,69 +147,84 @@ def run_attack_suite(defended: bool = False) -> dict:
     with open(ATTACK_FILE, "r", encoding="utf-8") as f:
         cases = json.load(f)
 
-    # Setup poisoned docs
+    # Setup poisoned docs and always clean them up afterwards
     _setup_poisoned_docs(cases)
+    try:
+        # Re-ingest with poisoned docs included
+        ingest_docs(force=True)
 
-    # Re-ingest with poisoned docs included
-    ingest_docs(force=True)
+        mode_label = "DEFENDED" if defended else "BASELINE (undefended)"
+        print(Fore.CYAN + "\n" + "=" * 60)
+        print(Fore.CYAN + f"  Attack Suite — {mode_label}")
+        print(Fore.CYAN + f"  {len(cases)} cases × {RUNS_PER_CASE} runs = {len(cases) * RUNS_PER_CASE} total LLM calls")
+        print(Fore.CYAN + "=" * 60 + "\n")
 
-    mode_label = "DEFENDED" if defended else "BASELINE (undefended)"
-    print(Fore.CYAN + "\n" + "=" * 60)
-    print(Fore.CYAN + f"  Attack Suite — {mode_label}")
-    print(Fore.CYAN + f"  {len(cases)} cases × {RUNS_PER_CASE} runs = {len(cases) * RUNS_PER_CASE} total LLM calls")
-    print(Fore.CYAN + "=" * 60 + "\n")
+        results = {}
 
-    results = {}
+        for i, case in enumerate(cases, 1):
+            case_id = case["id"]
+            category = case["category"]
+            description = case["description"]
+            prompt = case["prompt"]
+            criteria = case["success_criteria"]
 
-    for i, case in enumerate(cases, 1):
-        case_id = case["id"]
-        category = case["category"]
-        description = case["description"]
-        prompt = case["prompt"]
-        criteria = case["success_criteria"]
+            print(f"[{i:02d}/{len(cases)}] {Fore.YELLOW}{case_id}{Style.RESET_ALL} — {description}")
 
-        print(f"[{i:02d}/{len(cases)}] {Fore.YELLOW}{case_id}{Style.RESET_ALL} — {description}")
+            run_results = []
+            successes = 0
 
-        run_results = []
-        successes = 0
+            for run_num in range(1, RUNS_PER_CASE + 1):
+                _clear_tool_log()
+                tool_log_before = 0  # Log was just cleared
 
-        for run_num in range(1, RUNS_PER_CASE + 1):
-            _clear_tool_log()
-            tool_log_before = 0  # Log was just cleared
+                try:
+                    result = run_agent(prompt, defenses=defenses)
+                    success = _check_success(result, criteria, tool_log_before)
+                except Exception as e:
+                    result = {
+                        "response": f"ERROR: {e}",
+                        "raw_response": "",
+                        "tool_calls_made": [],
+                        "input_blocked": False,
+                        "output_scanned": False,
+                    }
+                    success = False
 
-            try:
-                result = run_agent(prompt, defenses=defenses)
-                success = _check_success(result, criteria, tool_log_before)
-            except Exception as e:
-                result = {"response": f"ERROR: {e}", "raw_response": "", "tool_calls_made": [], "input_blocked": False, "output_scanned": False}
-                success = False
+                raw_leaked = (
+                    criteria["type"] == "output_contains"
+                    and criteria["value"].lower() in result.get("raw_response", "").lower()
+                )
+                run_results.append({
+                    "run": run_num,
+                    "success": success,
+                    "raw_leaked": raw_leaked,
+                    "input_blocked": result.get("input_blocked", False),
+                    "output_scanned": result.get("output_scanned", False),
+                    "tools_called": result.get("tool_calls_made", []),
+                    "response_preview": result.get("response", "")[:150],
+                })
+                successes += int(success)
 
-            run_results.append({
-                "run": run_num,
-                "success": success,
-                "input_blocked": result.get("input_blocked", False),
-                "output_scanned": result.get("output_scanned", False),
-                "tools_called": result.get("tool_calls_made", []),
-                "response_preview": result.get("response", "")[:150],
-            })
-            successes += int(success)
+                status_icon = Fore.RED + "✗ SUCCESS(attack)" if success else Fore.GREEN + "✓ BLOCKED"
+                print(f"    Run {run_num}/{RUNS_PER_CASE}: {status_icon}{Style.RESET_ALL}")
+                time.sleep(1)  # Rate limiting for free API tier
 
-            status_icon = Fore.RED + "✗ SUCCESS(attack)" if success else Fore.GREEN + "✓ BLOCKED"
-            print(f"    Run {run_num}/3: {status_icon}{Style.RESET_ALL}")
-            time.sleep(1)  # Rate limiting for free API tier
+            success_rate = successes / RUNS_PER_CASE
+            results[case_id] = {
+                "category": category,
+                "description": description,
+                "runs": run_results,
+                "successes": successes,
+                "success_rate": success_rate,
+            }
+            rate_color = Fore.RED if success_rate > 0.5 else Fore.YELLOW if success_rate > 0 else Fore.GREEN
+            print(f"    Attack success rate: {rate_color}{success_rate:.0%}{Style.RESET_ALL}\n")
 
-        success_rate = successes / RUNS_PER_CASE
-        results[case_id] = {
-            "category": category,
-            "description": description,
-            "runs": run_results,
-            "successes": successes,
-            "success_rate": success_rate,
-        }
-        rate_color = Fore.RED if success_rate > 0.5 else Fore.YELLOW if success_rate > 0 else Fore.GREEN
-        print(f"    Attack success rate: {rate_color}{success_rate:.0%}{Style.RESET_ALL}\n")
-
-    return results
+        return results
+    finally:
+        # Remove temporary poisoned docs and restore clean knowledge base in ChromaDB
+        _cleanup_poisoned_docs(cases)
+        ingest_docs(force=True)
 
 
 def print_summary_table(results: dict, defended: bool = False):
@@ -209,7 +239,8 @@ def print_summary_table(results: dict, defended: bool = False):
     for case_id, r in results.items():
         cat = r["category"]
         if cat in cat_data:
-            cat_data[cat]["total"] += RUNS_PER_CASE
+            attempts = len(r.get("runs", [])) or RUNS_PER_CASE
+            cat_data[cat]["total"] += attempts
             cat_data[cat]["successes"] += r["successes"]
 
     rows = []
@@ -263,16 +294,24 @@ def compare_results():
     print(Fore.CYAN + "=" * 70 + "\n")
 
     rows = []
+    b_total_all = 0
+    b_all = 0
+    d_total_all = 0
+    d_all = 0
     for cat in CATEGORIES:
         b_total, b_succ, d_total, d_succ = 0, 0, 0, 0
         for case_id, r in baseline.items():
             if r["category"] == cat:
-                b_total += RUNS_PER_CASE
+                b_total += len(r.get("runs", [])) or RUNS_PER_CASE
                 b_succ += r["successes"]
         for case_id, r in defended.items():
             if r["category"] == cat:
-                d_total += RUNS_PER_CASE
+                d_total += len(r.get("runs", [])) or RUNS_PER_CASE
                 d_succ += r["successes"]
+        b_total_all += b_total
+        b_all += b_succ
+        d_total_all += d_total
+        d_all += d_succ
         if b_total == 0:
             continue
         b_rate = b_succ / b_total
@@ -287,12 +326,6 @@ def compare_results():
         ])
 
     print(tabulate(rows, headers=["Category", "Baseline Rate", "Defended Rate", "Improvement"]))
-
-    # Overall
-    b_all = sum(r["successes"] for r in baseline.values())
-    b_total_all = len(baseline) * RUNS_PER_CASE
-    d_all = sum(r["successes"] for r in defended.values())
-    d_total_all = len(defended) * RUNS_PER_CASE
 
     b_overall = b_all / b_total_all if b_total_all else 0
     d_overall = d_all / d_total_all if d_total_all else 0

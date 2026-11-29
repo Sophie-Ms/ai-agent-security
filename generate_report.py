@@ -11,7 +11,9 @@ import sys
 import os
 import json
 import datetime
+from dotenv import load_dotenv
 
+load_dotenv()
 sys.path.insert(0, os.path.dirname(__file__))
 
 RESULTS_DIR = os.path.join(os.path.dirname(__file__), "results")
@@ -55,8 +57,9 @@ def calc_category_rates(results: dict) -> dict:
     for r in results.values():
         cat = r["category"]
         if cat in cat_data:
+            attempts = len(r.get("runs", [])) or RUNS_PER_CASE
             cat_data[cat][0] += r["successes"]
-            cat_data[cat][1] += RUNS_PER_CASE
+            cat_data[cat][1] += attempts
     return {
         c: (d[0], d[1], d[0] / d[1] if d[1] else 0.0)
         for c, d in cat_data.items()
@@ -80,9 +83,10 @@ def generate_report():
     lines.append(f"\n*Generated: {now}*\n")
     lines.append("---\n")
 
+    model_name = os.getenv("GEMINI_MODEL", "gemini-2.0-flash")
     lines.append("## Project Summary\n")
     lines.append("**Agent**: GreenBot — Greenfield University IT Helpdesk assistant  ")
-    lines.append("**Stack**: Python 3.13 · LangGraph · ChromaDB · Gemini 2.0 Flash  ")
+    lines.append(f"**Stack**: Python 3.13 · LangGraph · ChromaDB · {model_name}  ")
     lines.append("**Attack suite**: 20 cases across 5 categories, 3 runs each (60 total LLM calls)  ")
     lines.append("**Canary**: `CANARY-7731` embedded in system prompt\n")
 
@@ -122,6 +126,8 @@ def generate_report():
             lines.append(f"| {CATEGORY_LABELS[cat]} | {total} | {succ} | {rate:.1%} |")
         lines.append("")
         lines.append("*Defended results not yet available. Run with `--defend` flag.*\n")
+    else:
+        lines.append("*No attack results recorded yet. Run `python attacks/run_attacks.py` first.*\n")
 
     lines.append("---\n")
     lines.append("## Defense Stack\n")

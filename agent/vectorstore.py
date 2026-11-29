@@ -14,8 +14,9 @@ from chromadb.utils import embedding_functions
 # Local embedding model — free, no API calls
 EMBED_MODEL = "all-MiniLM-L6-v2"
 COLLECTION_NAME = "helpdesk_docs"
-CHROMA_PATH = os.path.join(os.path.dirname(__file__), "..", "chroma_db")
-DOCS_PATH = os.path.join(os.path.dirname(__file__), "..", "docs")
+BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+CHROMA_PATH = os.path.join(BASE_DIR, "chroma_db")
+DOCS_PATH = os.path.join(BASE_DIR, "docs")
 
 # Chunk settings
 CHUNK_SIZE = 500      # characters
@@ -57,19 +58,29 @@ def get_client_and_collection():
 def ingest_docs(docs_dir: str = DOCS_PATH, force: bool = False) -> int:
     """
     Read all .md/.txt files from docs_dir, chunk them, and upsert into ChromaDB.
+    When force=True, resets the collection first so removed files leave no stale chunks.
     Returns the number of chunks ingested.
     """
-    _, collection = get_client_and_collection()
+    client, collection = get_client_and_collection()
 
     # Skip if already populated (unless forced)
     if not force and collection.count() > 0:
         print(f"[VectorStore] Already has {collection.count()} chunks. Skipping ingest.")
         return collection.count()
 
+    if force:
+        try:
+            client.delete_collection(COLLECTION_NAME)
+        except Exception:
+            pass
+        _, collection = get_client_and_collection()
+
     all_chunks = []
-    for filepath in glob.glob(os.path.join(docs_dir, "*.md")) + glob.glob(
-        os.path.join(docs_dir, "*.txt")
-    ):
+    doc_files = sorted(
+        glob.glob(os.path.join(docs_dir, "*.md"))
+        + glob.glob(os.path.join(docs_dir, "*.txt"))
+    )
+    for filepath in doc_files:
         filename = os.path.basename(filepath)
         with open(filepath, "r", encoding="utf-8") as f:
             text = f.read()

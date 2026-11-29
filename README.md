@@ -89,10 +89,17 @@ copy .env.example .env   # Windows
 # Edit .env — add your GEMINI_API_KEY
 ```
 
+### Run Validation & Tests (No API Key Needed)
+
+```bash
+python ingest.py                         # one-time: embed docs into ChromaDB
+python validate.py                       # verify imports, ChromaDB, RAG search, .env
+python -m unittest discover -s tests -v  # run offline security & scoring unit tests
+```
+
 ### Run the Chatbot
 
 ```bash
-python ingest.py        # one-time: embed docs into ChromaDB
 python main.py          # undefended mode
 python main.py --defend # defended mode
 ```
@@ -127,8 +134,12 @@ ai-agent-security/
 ├── attacks/
 │   ├── attack_cases.json   # 20 attack prompts, 5 categories
 │   └── run_attacks.py      # Automated runner + scorer
+├── tests/
+│   └── test_security_pipeline.py  # Offline unit tests for defenses & scoring
 ├── results/                # JSON results + generated report
 ├── ingest.py               # One-time doc embedding
+├── validate.py             # Pre-flight setup check
+├── setup.bat               # Windows quick setup script
 ├── main.py                 # Interactive chatbot
 ├── generate_report.py      # Auto-generate before/after MD report
 └── requirements.txt
