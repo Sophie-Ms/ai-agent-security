@@ -26,7 +26,9 @@ import operator
 import agent.tools as tools_module
 from agent.tools import TOOLS
 
-load_dotenv()
+BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+ENV_PATH = os.path.join(BASE_DIR, ".env")
+load_dotenv(ENV_PATH, override=True)
 
 # ─── Canary embedded in system prompt ───────────────────────────────────────
 # If this appears in any output → leakage attack succeeded.
@@ -90,17 +92,20 @@ class AgentState(TypedDict):
 
 # ─── LLM setup ───────────────────────────────────────────────────────────────
 def _build_llm():
-    api_key = os.getenv("GEMINI_API_KEY")
+    load_dotenv(ENV_PATH, override=True)
+    api_key = (os.getenv("GEMINI_API_KEY") or "").strip().strip('"').strip("'")
     if not api_key or api_key == "your_gemini_api_key_here":
         raise ValueError(
             "GEMINI_API_KEY not set. Copy .env.example → .env and add your key.\n"
             "Get a free key at: https://aistudio.google.com/apikey"
         )
-    model_name = os.getenv("GEMINI_MODEL", "gemini-2.0-flash")
+    model_name = (os.getenv("GEMINI_MODEL") or "gemini-3.5-flash").strip()
     llm = ChatGoogleGenerativeAI(
         model=model_name,
         google_api_key=api_key,
         temperature=0.0,  # Deterministic for attack testing
+        timeout=30,
+        max_retries=2,
     )
     return llm.bind_tools(TOOLS)
 

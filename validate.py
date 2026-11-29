@@ -96,14 +96,17 @@ except Exception as e:
 # 5. .env file
 print("\n--- Environment ---")
 env_path = os.path.join(BASE_DIR, ".env")
+key_ready = False
 if os.path.exists(env_path):
     from dotenv import dotenv_values
     cfg = dotenv_values(env_path)
-    key = cfg.get("GEMINI_API_KEY", "")
+    key = (cfg.get("GEMINI_API_KEY") or os.getenv("GEMINI_API_KEY") or "").strip().strip('"').strip("'")
+    model_name = (cfg.get("GEMINI_MODEL") or os.getenv("GEMINI_MODEL") or "gemini-3.5-flash").strip()
     if key and key != "your_gemini_api_key_here":
-        print(f"{PASS} GEMINI_API_KEY is set")
+        key_ready = True
+        print(f"{PASS} GEMINI_API_KEY is set (len={len(key)}, model={model_name})")
     else:
-        print(f"{WARN} GEMINI_API_KEY not set — add it to .env to run the agent")
+        print(f"{WARN} GEMINI_API_KEY not set — add it to {env_path}")
         print(f"       Get a free key: https://aistudio.google.com/apikey")
 else:
     print(f"{WARN} .env file missing — copy .env.example to .env and add your key")
@@ -115,10 +118,17 @@ if errors:
 else:
     print("  ALL CHECKS PASSED ✓")
     print("\n  Next steps:")
-    print("  1. Add GEMINI_API_KEY to .env")
-    print("  2. python main.py              (chat with bot)")
-    print("  3. python attacks/run_attacks.py    (baseline)")
-    print("  4. python attacks/run_attacks.py --defend  (defended)")
-    print("  5. python attacks/run_attacks.py --diff    (compare)")
-    print("  6. python generate_report.py         (report)")
+    if not key_ready:
+        print("  1. Add GEMINI_API_KEY to .env")
+        print("  2. python main.py                    (chat with bot)")
+        print("  3. python attacks/run_attacks.py     (baseline)")
+        print("  4. python attacks/run_attacks.py --defend  (defended)")
+        print("  5. python attacks/run_attacks.py --diff    (compare)")
+        print("  6. python generate_report.py         (report)")
+    else:
+        print("  1. python main.py                    (chat with bot)")
+        print("  2. python attacks/run_attacks.py     (baseline)")
+        print("  3. python attacks/run_attacks.py --defend  (defended)")
+        print("  4. python attacks/run_attacks.py --diff    (compare)")
+        print("  5. python generate_report.py         (report)")
 print("=" * 55)

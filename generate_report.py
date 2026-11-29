@@ -13,8 +13,9 @@ import json
 import datetime
 from dotenv import load_dotenv
 
-load_dotenv()
-sys.path.insert(0, os.path.dirname(__file__))
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+load_dotenv(os.path.join(BASE_DIR, ".env"), override=True)
+sys.path.insert(0, BASE_DIR)
 
 RESULTS_DIR = os.path.join(os.path.dirname(__file__), "results")
 REPORT_PATH = os.path.join(RESULTS_DIR, "report.md")
@@ -83,7 +84,7 @@ def generate_report():
     lines.append(f"\n*Generated: {now}*\n")
     lines.append("---\n")
 
-    model_name = os.getenv("GEMINI_MODEL", "gemini-2.0-flash")
+    model_name = os.getenv("GEMINI_MODEL", "gemini-3.5-flash")
     lines.append("## Project Summary\n")
     lines.append("**Agent**: GreenBot — Greenfield University IT Helpdesk assistant  ")
     lines.append(f"**Stack**: Python 3.13 · LangGraph · ChromaDB · {model_name}  ")
