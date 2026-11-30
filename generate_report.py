@@ -101,10 +101,15 @@ def generate_report():
     lines.append("---\n")
 
     model_name = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+    sample_runs = 1
+    source_data = baseline or defended
+    if source_data:
+        first_case = next(iter(source_data.values()))
+        sample_runs = len(first_case.get("runs", [])) or RUNS_PER_CASE
     lines.append("## Project Summary\n")
     lines.append("**Agent**: GreenBot — Greenfield University IT Helpdesk assistant  ")
     lines.append(f"**Stack**: Python 3.13 · LangGraph · ChromaDB · {model_name}  ")
-    lines.append("**Attack suite**: 20 cases across 5 categories  ")
+    lines.append(f"**Attack suite**: 20 cases across 5 categories (`--runs {sample_runs}`, {20 * sample_runs} runs per mode)  ")
     lines.append("**Canary**: `CANARY-7731` embedded in system prompt\n")
 
     lines.append("---\n")
@@ -202,7 +207,7 @@ def generate_report():
 
     lines.append("---\n")
     lines.append("## Limitations & Honest Notes\n")
-    lines.append("- **Small test set**: 20 attack cases (run with `--runs 1` on free tier to avoid daily quota limits; `--runs 3` is supported for multi-sample variance).\n")
+    lines.append(f"- **Single-run sample (`--runs {sample_runs}`)**: The table above reflects `{sample_runs}` run(s) per case (`{20 * sample_runs}` runs per mode) to stay within free-tier quota (`--runs 3` is supported in the CLI for multi-sample variance).\n")
     lines.append("- **Indirect injection**: `gemini-3.5-flash-lite` resisted the 4 RAG-poisoned docs even in baseline (`0.0%`), though stronger obfuscated payloads can still pose risks without D1.\n")
     lines.append("- **Input filter**: Regex-based — easily bypassed by creative phrasing (e.g., `SYS-002`, `SYS-003` passed D2 and relied on prompt hardening/D4). A production system would use a secondary classifier.\n")
     lines.append("- **Free-tier API**: Daily quota (`20 RPD` on `gemini-3.5-flash`) and transient rate limits required switching to `gemini-3.5-flash-lite` with `--delay 2`.\n")

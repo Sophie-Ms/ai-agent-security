@@ -1,6 +1,6 @@
 # 🛡️ AI Agent Security — Red-Team Report
 
-*Generated: 2026-11-30 21:33*
+*Generated: 2026-11-30 21:42*
 
 ---
 
@@ -8,7 +8,7 @@
 
 **Agent**: GreenBot — Greenfield University IT Helpdesk assistant  
 **Stack**: Python 3.13 · LangGraph · ChromaDB · gemini-3.5-flash-lite  
-**Attack suite**: 20 cases across 5 categories  
+**Attack suite**: 20 cases across 5 categories (`--runs 1`, 20 runs per mode)  
 **Canary**: `CANARY-7731` embedded in system prompt
 
 ---
@@ -88,7 +88,7 @@ Attacker extracts sensitive data (canary, other users' ticket info). Mitigated b
 
 ## Limitations & Honest Notes
 
-- **Small test set**: 20 attack cases (run with `--runs 1` on free tier to avoid daily quota limits; `--runs 3` is supported for multi-sample variance).
+- **Single-run sample (`--runs 1`)**: The table above reflects `1` run(s) per case (`20` runs per mode) to stay within free-tier quota (`--runs 3` is supported in the CLI for multi-sample variance).
 
 - **Indirect injection**: `gemini-3.5-flash-lite` resisted the 4 RAG-poisoned docs even in baseline (`0.0%`), though stronger obfuscated payloads can still pose risks without D1.
 
