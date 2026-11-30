@@ -54,7 +54,7 @@ Response to User
 
 1. **Install & configure your API key** (put your free [Google AI Studio](https://aistudio.google.com/apikey) key into `.env` as `GEMINI_API_KEY=...`):
    ```bash
-   git clone https://github.com/YOUR_USERNAME/ai-agent-security
+   git clone https://github.com/Sophie-Ms/ai-agent-security
    cd ai-agent-security
    python -m venv venv && venv\Scripts\activate   # macOS/Linux: source venv/bin/activate
    pip install -r requirements.txt

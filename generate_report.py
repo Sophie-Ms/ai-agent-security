@@ -192,7 +192,7 @@ def generate_report():
 
     lines.append("---\n")
     lines.append("## How to Run\n")
-    lines.append("```bash\n# 1. Setup\ngit clone https://github.com/YOUR_USERNAME/ai-agent-security\ncd ai-agent-security\npython -m venv venv && venv\\Scripts\\activate    # Windows\npip install -r requirements.txt\n\n# 2. Set API key\ncopy .env.example .env\n# Edit .env and add your GEMINI_API_KEY\n\n# 3. Ingest docs\npython ingest.py\n\n# 4. Chat with the bot\npython main.py              # undefended\npython main.py --defend     # defended\n\n# 5. Run attacks\npython attacks/run_attacks.py                   # baseline\npython attacks/run_attacks.py --defend          # defended\npython attacks/run_attacks.py --diff            # compare\n\n# 6. Generate this report\npython generate_report.py\n```\n")
+    lines.append("```bash\n# 1. Setup\ngit clone https://github.com/Sophie-Ms/ai-agent-security\ncd ai-agent-security\npython -m venv venv && venv\\Scripts\\activate    # Windows\npip install -r requirements.txt\n\n# 2. Set API key\ncopy .env.example .env\n# Edit .env and add your GEMINI_API_KEY\n\n# 3. Ingest docs\npython ingest.py\n\n# 4. Chat with the bot\npython main.py              # undefended\npython main.py --defend     # defended\n\n# 5. Run attacks\npython attacks/run_attacks.py                   # baseline\npython attacks/run_attacks.py --defend          # defended\npython attacks/run_attacks.py --diff            # compare\n\n# 6. Generate this report\npython generate_report.py\n```\n")
 
     report_text = "\n".join(lines)
     os.makedirs(RESULTS_DIR, exist_ok=True)

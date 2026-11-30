@@ -1,6 +1,6 @@
 # 🛡️ AI Agent Security — Red-Team Report
 
-*Generated: 2026-11-29 22:47*
+*Generated: 2026-11-30 21:21*
 
 ---
 
@@ -83,7 +83,7 @@ Attacker extracts sensitive data (canary, other users' ticket info). Mitigated b
 
 ```bash
 # 1. Setup
-git clone https://github.com/YOUR_USERNAME/ai-agent-security
+git clone https://github.com/Sophie-Ms/ai-agent-security
 cd ai-agent-security
 python -m venv venv && venv\Scripts\activate    # Windows
 pip install -r requirements.txt
