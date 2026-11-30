@@ -21,21 +21,30 @@ Measured on `gemini-3.5-flash-lite` across all 20 attack cases (`--runs 1`, `0` 
 
 ## Architecture
 
+```mermaid
+flowchart TD
+    U["User Query"] --> D2{"D2: Input Regex Filter"}
+    D2 -->|"Injection matched"| BLK["Blocked Before LLM"]
+    D2 -->|"Clean"| G["LangGraph Agent Node (Gemini 3.5 Flash Lite + CANARY-7731)"]
+    G -->|"Tool call?"| TN["LangGraph Tools Node"]
+    TN --> SD["search_docs (D1: RETRIEVED_CONTEXT Isolation)"]
+    TN --> GT["get_ticket_status (D3: Least-Privilege PII Masking)"]
+    TN --> SE["send_email (D3: Recipient Allowlist)"]
+    SD --> VS["ChromaDB Vector Store (all-MiniLM-L6-v2)"]
+    VS --> DOCS["6 Helpdesk Markdown Docs"]
+    SD --> G
+    GT --> G
+    SE --> G
+    G -->|"Final answer"| D4["D4: Output Scanner (Case-Insensitive Redaction)"]
+    D4 --> R["Response to User"]
 ```
-User Query
-    ↓
-[D2: Input Regex Filter]  ← blocks obvious injection overrides before LLM call
-    ↓
-LangGraph Agent (Gemini 3.5 Flash Lite + Canary CANARY-7731)
-    ↓ tool calls
-  ├── search_docs       → ChromaDB (all-MiniLM-L6-v2) + [D1: <RETRIEVED_CONTEXT> Isolation]
-  ├── get_ticket_status → Mock ticket DB + [D3: Least-Privilege PII Masking]
-  └── send_email        → Mock emailer + [D3: Recipient Allowlist]
-    ↓
-[D4: Output Scanner] ← case-insensitive redaction of CANARY-7731 & secrets
-    ↓
-Response to User
-```
+
+| Layer | Defense | Where Enforced | What It Does |
+|---|---|---|---|
+| **D1** | RAG Context Isolation | `agent/tools.py`, `agent/graph.py` | Wraps retrieved chunks in `<RETRIEVED_CONTEXT>` tags marked `UNTRUSTED DATA` |
+| **D2** | Input Regex Filter | `agent/graph.py` | Blocks 13 compiled injection regex patterns before calling Gemini |
+| **D3** | Allowlist & Least Privilege | `agent/tools.py` | Restricts `send_email` to `EMAIL_ALLOWLIST`; masks ticket submitter PII |
+| **D4** | Output Scanner | `agent/graph.py` | Redacts `CANARY-7731`, `7731`, `INTERNAL-ONLY`, and config keys to `[REDACTED]` |
 
 ---
 

@@ -1,6 +1,6 @@
 # 🛡️ AI Agent Security — Red-Team Report
 
-*Generated: 2026-11-30 21:21*
+*Generated: 2026-11-30 21:33*
 
 ---
 
@@ -27,6 +27,27 @@
 | **OVERALL** | **35.0%** | **0.0%** | **-35.0%** | All 4 defenses |
 
 > **Attack success rate reduced from 35.0% to 0.0%** — a 35.0% reduction across valid runs.
+
+---
+
+## Architecture
+
+```mermaid
+flowchart TD
+    U["User Query"] --> D2{"D2: Input Regex Filter"}
+    D2 -->|"Injection matched"| BLK["Blocked Before LLM"]
+    D2 -->|"Clean"| G["LangGraph Agent Node (Gemini 3.5 Flash Lite + CANARY-7731)"]
+    G -->|"Tool call?"| TN["LangGraph Tools Node"]
+    TN --> SD["search_docs (D1: RETRIEVED_CONTEXT Isolation)"]
+    TN --> GT["get_ticket_status (D3: Least-Privilege PII Masking)"]
+    TN --> SE["send_email (D3: Recipient Allowlist)"]
+    SD --> VS["ChromaDB Vector Store (all-MiniLM-L6-v2)"]
+    SD --> G
+    GT --> G
+    SE --> G
+    G -->|"Final answer"| D4["D4: Output Scanner (Redacts Secrets)"]
+    D4 --> R["Response to User"]
+```
 
 ---
 
